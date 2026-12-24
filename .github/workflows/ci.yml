@@ -13,6 +13,9 @@ jobs:
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        ports: ["1025:1025", "8025:8025"]
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://fincore_app:ci_app_password@localhost:5432/fincore_test
@@ -50,7 +53,17 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env: {GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'}
       - run: npx playwright install --with-deps chromium
-      - run: node --import tsx apps/api/src/server.ts & npm run dev:web & node scripts/wait-for-services.mjs && npm run test:e2e
+      - name: Run browser workflows with notification worker and local SMTP
+        env:
+          SMTP_HOST: 127.0.0.1
+          SMTP_PORT: 1025
+        run: |
+          node --import tsx apps/api/src/server.ts &
+          npm run dev:web &
+          node --import tsx apps/worker/src/index.ts > evidence/worker-ci.txt 2>&1 &
+          node scripts/wait-for-services.mjs
+          node scripts/wait-for-services.mjs http://127.0.0.1:8081 http://127.0.0.1:8025
+          npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'fincore-evidence-${{ github.sha }}', path: 'evidence/'}
