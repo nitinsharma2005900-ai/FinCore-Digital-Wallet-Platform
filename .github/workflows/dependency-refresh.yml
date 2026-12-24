@@ -1,0 +1,40 @@
+name: Generate reviewed dependency update
+on:
+  push:
+    branches: ['fix/ci-delivery-worker-mailpit']
+    paths: ['.github/workflows/dependency-refresh.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Resolve patched dependencies without executing package scripts
+        run: |
+          cp package-lock.json /tmp/old-lock.json
+          npm pkg set 'dependencies.bullmq=6.9.1'
+          npm install --package-lock-only --ignore-scripts --no-audit
+          npm audit fix --package-lock-only --ignore-scripts
+      - name: Emit lockfile delta for review
+        if: always()
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const a = JSON.parse(fs.readFileSync('/tmp/old-lock.json','utf8'));
+          const b = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const p = JSON.parse(fs.readFileSync('package.json','utf8'));
+          console.log('PKG_PATCH '+JSON.stringify(p));
+          for (const k of new Set([...Object.keys(a.packages),...Object.keys(b.packages)])) {
+            if (JSON.stringify(a.packages[k]) !== JSON.stringify(b.packages[k])) console.log('LOCK_PATCH '+JSON.stringify([k,b.packages[k]??null]));
+          }
+          console.log('PATCH_END');
+          NODE
+      - name: Verify resolved dependency advisories
+        run: npm audit --audit-level=high
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'dependency-update-review', path: 'package*.json'}
